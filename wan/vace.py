@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from functools import partial
 
 import torch
-import torch.cuda.amp as amp
+import torch.xpu.amp as amp
 import torch.distributed as dist
 import torch.multiprocessing as mp
 import torch.nn.functional as F
@@ -68,7 +68,7 @@ class WanVace(WanT2V):
             t5_cpu (`bool`, *optional*, defaults to False):
                 Whether to place T5 model on CPU. Only works without t5_fsdp.
         """
-        self.device = torch.device(f"cuda:{device_id}")
+        self.device = torch.device(f"xpu:{device_id}")
         self.config = config
         self.rank = rank
         self.t5_cpu = t5_cpu
@@ -460,7 +460,7 @@ class WanVace(WanT2V):
             x0 = latents
             if offload_model:
                 self.model.cpu()
-                torch.cuda.empty_cache()
+                torch.xpu.empty_cache()
             if self.rank == 0:
                 videos = self.decode_latent(x0, input_ref_images)
 
@@ -468,7 +468,7 @@ class WanVace(WanT2V):
         del sample_scheduler
         if offload_model:
             gc.collect()
-            torch.cuda.synchronize()
+            torch.xpu.synchronize()
         if dist.is_initialized():
             dist.barrier()
 
@@ -497,7 +497,7 @@ class WanVaceMP(WanVace):
         self.ring_size = ring_size
         self.dynamic_load()
 
-        self.device = 'cpu' if torch.cuda.is_available() else 'cpu'
+        self.device = 'cpu' if torch.xpu.is_available() else 'cpu'
         self.vid_proc = VaceVideoProcessor(
             downsample=tuple(
                 [x * y for x, y in zip(config.vae_stride, config.patch_size)]),
@@ -513,7 +513,7 @@ class WanVaceMP(WanVace):
         if hasattr(self, 'inference_pids') and self.inference_pids is not None:
             return
         gpu_infer = os.environ.get(
-            'LOCAL_WORLD_SIZE') or torch.cuda.device_count()
+            'LOCAL_WORLD_SIZE') or torch.xpu.device_count()
         pmi_rank = int(os.environ['RANK'])
         pmi_world_size = int(os.environ['WORLD_SIZE'])
         in_q_list = [
@@ -541,7 +541,7 @@ class WanVaceMP(WanVace):
         self.inference_pids = context.pids()
         self.initialized_events = initialized_events
 
-    def transfer_data_to_cuda(self, data, device):
+    def transfer_data_to_xpu(self, data, device):
         if data is None:
             return None
         else:
@@ -549,12 +549,12 @@ class WanVaceMP(WanVace):
                 data = data.to(device)
             elif isinstance(data, list):
                 data = [
-                    self.transfer_data_to_cuda(subdata, device)
+                    self.transfer_data_to_xpu(subdata, device)
                     for subdata in data
                 ]
             elif isinstance(data, dict):
                 data = {
-                    key: self.transfer_data_to_cuda(val, device)
+                    key: self.transfer_data_to_xpu(val, device)
                     for key, val in data.items()
                 }
         return data
@@ -566,7 +566,7 @@ class WanVaceMP(WanVace):
             rank = pmi_rank * gpu_infer + gpu
             print("world_size", world_size, "rank", rank, flush=True)
 
-            torch.cuda.set_device(gpu)
+            torch.xpu.set_device(gpu)
             dist.init_process_group(
                 backend='nccl',
                 init_method='env://',
@@ -633,7 +633,7 @@ class WanVaceMP(WanVace):
             model = shard_fn(model)
             sample_neg_prompt = self.config.sample_neg_prompt
 
-            torch.cuda.empty_cache()
+            torch.xpu.empty_cache()
             event = initialized_events[gpu]
             in_q = in_q_list[gpu]
             event.set()
@@ -642,9 +642,9 @@ class WanVaceMP(WanVace):
                 item = in_q.get()
                 input_prompt, input_frames, input_masks, input_ref_images, size, frame_num, context_scale, \
                 shift, sample_solver, sampling_steps, guide_scale, n_prompt, seed, offload_model = item
-                input_frames = self.transfer_data_to_cuda(input_frames, gpu)
-                input_masks = self.transfer_data_to_cuda(input_masks, gpu)
-                input_ref_images = self.transfer_data_to_cuda(
+                input_frames = self.transfer_data_to_xpu(input_frames, gpu)
+                input_masks = self.transfer_data_to_xpu(input_masks, gpu)
+                input_ref_images = self.transfer_data_to_xpu(
                     input_ref_images, gpu)
 
                 if n_prompt == "":
@@ -748,7 +748,7 @@ class WanVaceMP(WanVace):
                             generator=seed_g)[0]
                         latents = [temp_x0.squeeze(0)]
 
-                    torch.cuda.empty_cache()
+                    torch.xpu.empty_cache()
                     x0 = latents
                     if rank == 0:
                         videos = self.decode_latent(
@@ -758,7 +758,7 @@ class WanVaceMP(WanVace):
                 del sample_scheduler
                 if offload_model:
                     gc.collect()
-                    torch.cuda.synchronize()
+                    torch.xpu.synchronize()
                 if dist.is_initialized():
                     dist.barrier()
 

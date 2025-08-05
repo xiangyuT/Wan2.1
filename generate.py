@@ -7,7 +7,8 @@ import warnings
 from datetime import datetime
 
 warnings.filterwarnings('ignore')
-
+import intel_extension_for_pytorch
+import oneccl_bindings_for_pytorch
 import random
 
 import torch
@@ -19,6 +20,8 @@ from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, SUPPORTED_SIZES, WAN_CON
 from wan.utils.prompt_extend import DashScopePromptExpander, QwenPromptExpander
 from wan.utils.utils import cache_image, cache_video, str2bool
 
+# from xpu_convert import convert_to_xpu
+# convert_to_xpu()
 
 EXAMPLE_PROMPT = {
     "t2v-1.3B": {
@@ -275,9 +278,9 @@ def generate(args):
         logging.info(
             f"offload_model is not specified, set to {args.offload_model}.")
     if world_size > 1:
-        torch.cuda.set_device(local_rank)
+        torch.xpu.set_device(local_rank)
         dist.init_process_group(
-            backend="nccl",
+            backend="ccl",
             init_method="env://",
             rank=rank,
             world_size=world_size)

@@ -13,6 +13,7 @@ try:
 except ModuleNotFoundError:
     FLASH_ATTN_2_AVAILABLE = False
 
+FLASH_ATTN_2_AVAILABLE = False
 import warnings
 
 __all__ = [
@@ -51,7 +52,7 @@ def flash_attention(
     """
     half_dtypes = (torch.float16, torch.bfloat16)
     assert dtype in half_dtypes
-    assert q.device.type == 'cuda' and q.size(-1) <= 256
+    assert q.device.type == 'xpu' and q.size(-1) <= 256
 
     # params
     b, lq, lk, out_dtype = q.size(0), q.size(1), k.size(1), q.dtype
@@ -168,12 +169,28 @@ def attention(
             )
         attn_mask = None
 
+        # q = q.transpose(1, 2).to(dtype)
+        # k = k.transpose(1, 2).to(dtype)
+        # v = v.transpose(1, 2).to(dtype)
+
+        # out = torch.nn.functional.scaled_dot_product_attention(
+        #     q, k, v, attn_mask=attn_mask, is_causal=causal, dropout_p=dropout_p)
+
+        # out = out.transpose(1, 2).contiguous()
+        # return out
+        dtype1 = dtype
+        dtype = torch.float16
         q = q.transpose(1, 2).to(dtype)
         k = k.transpose(1, 2).to(dtype)
         v = v.transpose(1, 2).to(dtype)
 
-        out = torch.nn.functional.scaled_dot_product_attention(
-            q, k, v, attn_mask=attn_mask, is_causal=causal, dropout_p=dropout_p)
+        # out = torch.nn.functional.scaled_dot_product_attention(
+        #    q, k, v, attn_mask=attn_mask, is_causal=causal, dropout_p=dropout_p)
+        import xe_addons
+        head_size = q.shape[-1]
+        import math
+        scale = 1 / math.sqrt(head_size)
+        out = xe_addons.sdp_non_causal(q.contiguous(), k.contiguous(), v.contiguous(), attn_mask, scale)
 
         out = out.transpose(1, 2).contiguous()
-        return out
+        return out.to(dtype1)
